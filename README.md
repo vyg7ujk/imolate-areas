@@ -2,6 +2,8 @@
 
 Aplicação web estática para estimar áreas pelo método de Monte Carlo.
 
+**▶ Abrir no navegador:** https://vyg7ujk.github.io/imolate-areas/
+
 ## Recursos
 - Retângulo e círculo com comparação ao valor analítico.
 - Polígono desenhado pelo usuário.
@@ -18,6 +20,3 @@ A estimativa é:
 `A_estimativa = (pontos dentro / pontos totais) × área da caixa envolvente`
 
 Para retângulo e círculo, o software também calcula o erro relativo em relação à área analítica conhecida.
-
-## GitHub Pages
-O workflow em `.github/workflows/pages.yml` publica automaticamente o conteúdo do repositório no GitHub Pages quando o Pages estiver habilitado para o repositório.
