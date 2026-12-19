@@ -17,7 +17,7 @@ canvas{width:100%;height:auto;display:block;background:#f7f9ff;border-radius:12p
 <p>Defina uma região e estime sua área usando amostragem aleatória. Para o modo polígono, clique no canvas para criar os vértices.</p>
 <div class="grid"><section class="card">
 <label for="shape">Região</label><select id="shape"><option value="rect">Retângulo</option><option value="circle">Círculo</option><option value="poly">Polígono desenhado</option></select>
-<div id="params"></div>
+<label for="unit">Unidade</label><select id="unit"><option value="mm">milímetros (mm)</option><option value="cm">centímetros (cm)</option><option value="m" selected>metros (m)</option><option value="km">quilômetros (km)</option></select><div id="params"></div>
 <label for="n">Número de amostras</label><input id="n" type="number" min="100" max="2000000" step="1000" value="100000">
 <button id="run">Estimar área</button><button id="clear" style="background:#263351">Limpar polígono</button>
 <p class="hint">Quanto maior o número de amostras, menor tende a ser o erro estatístico, ao custo de mais processamento. O erro cai com a raiz de N: 100× mais amostras, ~10× menos erro.</p>
@@ -68,6 +68,8 @@ function estimate(shape,p,poly,N,rand){
   return{box,inside,N,area,sigma,exact:exactArea(shape,p,poly),pts};
 }
 // ---- interface ----
+const unit=document.getElementById('unit');const TO_M={mm:.001,cm:.01,m:1,km:1000};let lastUnit='m';
+unit.onchange=()=>{const f=TO_M[lastUnit]/TO_M[unit.value];lastUnit=unit.value;['w','h','r'].forEach(id=>{const el=document.getElementById(id);if(el)el.value=+(+el.value*f).toPrecision(10)});if(shape.value!=='poly'||poly.length>=3)run()};
 const canvas=document.getElementById('plot'),ctx=canvas.getContext('2d'),shape=document.getElementById('shape'),params=document.getElementById('params');
 let poly=[],last=null,falling=[],animId=null,region=null;
 function toPx(box,x,y){const scale=Math.min(700/box.w,440/box.h);return[(760-box.w*scale)/2+(x-box.x)*scale,(500-box.h*scale)/2+(y-box.y)*scale,scale]}
@@ -113,11 +115,11 @@ function run(){
     const frac=counted?inside/counted:0,area=frac*boxArea;
     last.area=area;last.inside=inside;
     last.sigma=counted?boxArea*Math.sqrt(frac*(1-frac)/counted):0;
-    document.getElementById('area').textContent=area.toFixed(4)+' u²';
+    document.getElementById('area').textContent=area.toFixed(4)+' '+unit.value+'²';
     document.getElementById('inside').textContent=inside.toLocaleString('pt-BR')+' / '+counted.toLocaleString('pt-BR')+(counted<N?' …':'');
     document.getElementById('error').textContent=exact>0&&counted?(Math.abs(area-exact)/exact*100).toFixed(3)+'%':'—';
-    document.getElementById('exact').textContent=exact.toFixed(4)+' u²';
-    document.getElementById('sigma').textContent='± '+last.sigma.toFixed(4)+' u²';
+    document.getElementById('exact').textContent=exact.toFixed(4)+' '+unit.value+'²';
+    document.getElementById('sigma').textContent='± '+last.sigma.toFixed(4)+' '+unit.value+'²';
     const piBox=document.getElementById('piBox');
     if(shape.value==='circle'){piBox.hidden=false;document.getElementById('pi').textContent=(area/(p.r*p.r)).toFixed(6)}
     else piBox.hidden=true;
