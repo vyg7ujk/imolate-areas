@@ -20,25 +20,90 @@ canvas{width:100%;height:auto;display:block;background:#f7f9ff;border-radius:12p
 <div id="params"></div>
 <label for="n">Número de amostras</label><input id="n" type="number" min="100" max="2000000" step="1000" value="100000">
 <button id="run">Estimar área</button><button id="clear" style="background:#263351">Limpar polígono</button>
-<p class="hint">Quanto maior o número de amostras, menor tende a ser o erro estatístico, ao custo de mais processamento.</p>
+<p class="hint">Quanto maior o número de amostras, menor tende a ser o erro estatístico, ao custo de mais processamento. O erro cai com a raiz de N: 100× mais amostras, ~10× menos erro.</p>
 </section>
 <section class="card"><canvas id="plot" width="760" height="500"></canvas>
-<div class="stats"><div class="stat">Área estimada<b id="area">—</b></div><div class="stat">Pontos dentro<b id="inside">—</b></div><div class="stat">Erro relativo<b id="error">—</b></div></div></section></div>
+<div class="stats">
+<div class="stat">Área estimada<b id="area">—</b></div>
+<div class="stat">Pontos dentro<b id="inside">—</b></div>
+<div class="stat">Erro relativo<b id="error">—</b></div>
+<div class="stat">Área exata<b id="exact">—</b></div>
+<div class="stat">Incerteza (±1σ)<b id="sigma">—</b></div>
+<div class="stat" id="piBox" hidden>π estimado<b id="pi">—</b></div>
+</div></section></div>
 </main>
 <script>
+// ---- núcleo puro (testável sem DOM) ----
+function shoelace(poly){let s=0;for(let i=0,j=poly.length-1;i<poly.length;j=i++)s+=(poly[j].x+poly[i].x)*(poly[j].y-poly[i].y);return Math.abs(s/2)}
+function pointInPoly(poly,x,y){let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a.y>y)!==(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x)c=!c}return c}
+// Caixa de amostragem sempre maior que a região (senão o retângulo acerta 100% e não estima nada)
+function samplingBox(shape,p,poly){
+  if(shape==='rect'){const mx=p.w*0.25,my=p.h*0.25;return{x:-mx,y:-my,w:p.w+2*mx,h:p.h+2*my}}
+  if(shape==='circle')return{x:-p.r,y:-p.r,w:2*p.r,h:2*p.r};
+  const xs=poly.map(q=>q.x),ys=poly.map(q=>q.y);
+  return{x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};
+}
+function exactArea(shape,p,poly){
+  if(shape==='rect')return p.w*p.h;
+  if(shape==='circle')return Math.PI*p.r*p.r;
+  return shoelace(poly); // polígono também tem área exata: shoelace
+}
+function hitTest(shape,p,poly,x,y){
+  if(shape==='rect')return x>=0&&x<=p.w&&y>=0&&y<=p.h;
+  if(shape==='circle')return x*x+y*y<=p.r*p.r;
+  return pointInPoly(poly,x,y);
+}
+function estimate(shape,p,poly,N,rand){
+  rand=rand||Math.random;
+  const box=samplingBox(shape,p,poly),boxArea=box.w*box.h;
+  let inside=0;const pts=[];
+  for(let i=0;i<N;i++){
+    const x=box.x+rand()*box.w,y=box.y+rand()*box.h,hit=hitTest(shape,p,poly,x,y);
+    if(hit)inside++;
+    if(i<12000)pts.push({x,y,hit});
+  }
+  const frac=inside/N,area=frac*boxArea;
+  // desvio-padrão da estimativa: caixa × sqrt(p(1-p)/N)
+  const sigma=boxArea*Math.sqrt(frac*(1-frac)/N);
+  return{box,inside,N,area,sigma,exact:exactArea(shape,p,poly),pts};
+}
+// ---- interface ----
 const canvas=document.getElementById('plot'),ctx=canvas.getContext('2d'),shape=document.getElementById('shape'),params=document.getElementById('params');
-let poly=[];
-function draw(){ctx.clearRect(0,0,canvas.width,canvas.height);ctx.strokeStyle='#d6def2';ctx.lineWidth=1;for(let x=0;x<760;x+=38){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,500);ctx.stroke()}for(let y=0;y<500;y+=38){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(760,y);ctx.stroke()}if(poly.length){ctx.beginPath();poly.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.strokeStyle='#4f7cff';ctx.lineWidth=3;ctx.stroke();poly.forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,5,0,7);ctx.fillStyle='#4f7cff';ctx.fill()});}}
-function fields(){params.innerHTML=shape.value==='rect'?'<label>Largura</label><input id="w" type="number" value="10" min="0.001"><label>Altura</label><input id="h" type="number" value="6" min="0.001">':shape.value==='circle'?'<label>Raio</label><input id="r" type="number" value="5" min="0.001">':'<p class="hint">Clique no gráfico para adicionar pelo menos 3 vértices.</p>';draw()}fields();shape.onchange=fields;
-canvas.onclick=e=>{if(shape.value!=='poly')return;const r=canvas.getBoundingClientRect();poly.push({x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height});draw()};
-document.getElementById('clear').onclick=()=>{poly=[];draw();};
-function pointInPoly(x,y){let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a.y>y)!==(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x)c=!c}return c}
-function run(){const N=Math.max(100,Math.min(2000000,+document.getElementById('n').value||100000));let box,inside=0,trueArea=null;
-if(shape.value==='rect'){const w=+document.getElementById('w').value,h=+document.getElementById('h').value;box={x:0,y:0,w,h};trueArea=w*h}
-else if(shape.value==='circle'){const r=+document.getElementById('r').value;box={x:-r,y:-r,w:2*r,h:2*r};trueArea=Math.PI*r*r}
-else{if(poly.length<3){alert('Adicione pelo menos 3 vértices.');return}let xs=poly.map(p=>p.x),ys=poly.map(p=>p.y),minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);box={x:minX,y:minY,w:maxX-minX,h:maxY-minY};}
-ctx.save();draw();ctx.fillStyle='rgba(79,124,255,.28)';
-for(let i=0;i<N;i++){const x=box.x+Math.random()*box.w,y=box.y+Math.random()*box.h;let hit;if(shape.value==='rect')hit=true;else if(shape.value==='circle'){const r=+document.getElementById('r').value;hit=(x*x+y*y<=r*r)}else hit=pointInPoly(x,y);if(hit)inside++;if(i<12000){let px=x,py=y;if(shape.value==='rect'){px=x/box.w*700+30;py=y/box.h*440+30}else if(shape.value==='circle'){const r=+document.getElementById('r').value;px=(x+r)/(2*r)*700+30;py=(y+r)/(2*r)*440+30}else{px=x;py=y}ctx.fillRect(px,py,1.4,1.4)}}
-const estimate=(inside/N)*box.w*box.h;let err='—';if(trueArea)err=(Math.abs(estimate-trueArea)/trueArea*100).toFixed(3)+'%';document.getElementById('area').textContent=estimate.toFixed(6);document.getElementById('inside').textContent=inside.toLocaleString('pt-BR')+' / '+N.toLocaleString('pt-BR');document.getElementById('error').textContent=err;ctx.restore();draw();}
+let poly=[],last=null;
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.strokeStyle='#d6def2';ctx.lineWidth=1;
+  for(let x=0;x<760;x+=38){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,500);ctx.stroke()}
+  for(let y=0;y<500;y+=38){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(760,y);ctx.stroke()}
+  if(last){ // pontos ficam na tela (antes um draw() final apagava tudo)
+    const {box,pts}=last,scale=Math.min(700/box.w,440/box.h); // mesma escala x/y: círculo não vira elipse
+    const ox=(760-box.w*scale)/2,oy=(500-box.h*scale)/2;
+    for(const q of pts){ctx.fillStyle=q.hit?'rgba(79,124,255,.55)':'rgba(220,80,80,.35)';ctx.fillRect(ox+(q.x-box.x)*scale,oy+(q.y-box.y)*scale,1.6,1.6)}
+  }
+  if(poly.length){ctx.beginPath();poly.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));if(poly.length>2)ctx.closePath();ctx.strokeStyle='#4f7cff';ctx.lineWidth=3;ctx.stroke();poly.forEach(q=>{ctx.beginPath();ctx.arc(q.x,q.y,5,0,7);ctx.fillStyle='#4f7cff';ctx.fill()});}
+}
+function fields(){params.innerHTML=shape.value==='rect'?'<label>Largura</label><input id="w" type="number" value="10" min="0.001"><label>Altura</label><input id="h" type="number" value="6" min="0.001">':shape.value==='circle'?'<label>Raio</label><input id="r" type="number" value="5" min="0.001">':'<p class="hint">Clique no gráfico para adicionar pelo menos 3 vértices.</p>';last=null;draw()}fields();shape.onchange=fields;
+canvas.onclick=e=>{if(shape.value!=='poly')return;const r=canvas.getBoundingClientRect();poly.push({x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height});last=null;draw()};
+document.getElementById('clear').onclick=()=>{poly=[];last=null;draw();};
+function positive(id){const v=+document.getElementById(id).value;return Number.isFinite(v)&&v>0?v:null}
+function run(){
+  const N=Math.max(100,Math.min(2000000,+document.getElementById('n').value||100000));
+  let p={};
+  if(shape.value==='rect'){p.w=positive('w');p.h=positive('h');if(!p.w||!p.h){alert('Largura e altura precisam ser positivas.');return}}
+  else if(shape.value==='circle'){p.r=positive('r');if(!p.r){alert('O raio precisa ser positivo.');return}}
+  else{if(poly.length<3){alert('Adicione pelo menos 3 vértices.');return}
+    const b=samplingBox('poly',p,poly);if(b.w===0||b.h===0){alert('Polígono degenerado: vértices alinhados.');return}}
+  last=estimate(shape.value,p,poly,N);
+  const err=last.exact>0?(Math.abs(last.area-last.exact)/last.exact*100).toFixed(3)+'%':'—';
+  document.getElementById('area').textContent=last.area.toFixed(6);
+  document.getElementById('inside').textContent=last.inside.toLocaleString('pt-BR')+' / '+N.toLocaleString('pt-BR');
+  document.getElementById('error').textContent=err;
+  document.getElementById('exact').textContent=last.exact.toFixed(6);
+  document.getElementById('sigma').textContent='± '+last.sigma.toFixed(6);
+  const piBox=document.getElementById('piBox');
+  if(shape.value==='circle'){piBox.hidden=false;document.getElementById('pi').textContent=(last.area/(p.r*p.r)).toFixed(6)}
+  else piBox.hidden=true;
+  draw();
+}
 document.getElementById('run').onclick=run;draw();
 </script></body></html>
