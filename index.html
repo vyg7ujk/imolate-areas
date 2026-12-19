@@ -69,18 +69,26 @@ function estimate(shape,p,poly,N,rand){
 }
 // ---- interface ----
 const canvas=document.getElementById('plot'),ctx=canvas.getContext('2d'),shape=document.getElementById('shape'),params=document.getElementById('params');
-let poly=[],last=null;
+let poly=[],last=null,falling=[],animId=null,region=null;
+function toPx(box,x,y){const scale=Math.min(700/box.w,440/box.h);return[(760-box.w*scale)/2+(x-box.x)*scale,(500-box.h*scale)/2+(y-box.y)*scale,scale]}
 function draw(){
   ctx.clearRect(0,0,canvas.width,canvas.height);
   ctx.strokeStyle='#d6def2';ctx.lineWidth=1;
   for(let x=0;x<760;x+=38){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,500);ctx.stroke()}
   for(let y=0;y<500;y+=38){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(760,y);ctx.stroke()}
   if(last){ // pontos ficam na tela (antes um draw() final apagava tudo)
-    const {box,pts}=last,scale=Math.min(700/box.w,440/box.h); // mesma escala x/y: círculo não vira elipse
-    const ox=(760-box.w*scale)/2,oy=(500-box.h*scale)/2;
-    for(const q of pts){ctx.fillStyle=q.hit?'rgba(79,124,255,.55)':'rgba(220,80,80,.35)';ctx.fillRect(ox+(q.x-box.x)*scale,oy+(q.y-box.y)*scale,1.6,1.6)}
+    const {box,pts}=last;
+    for(const q of pts){const[px,py]=toPx(box,q.x,q.y);ctx.fillStyle=q.hit?'rgba(79,124,255,.55)':'rgba(220,80,80,.35)';ctx.fillRect(px,py,1.8,1.8)}
+    // contorno da região por cima dos pontos
+    if(region){ctx.strokeStyle='#173a8f';ctx.lineWidth=3;ctx.beginPath();
+      if(region.shape==='rect'){const[x1,y1,s]=toPx(box,0,region.p.h);ctx.rect(x1,y1,region.p.w*s,region.p.h*s)}
+      else if(region.shape==='circle'){const[cx,cy,s]=toPx(box,0,0);ctx.arc(cx,cy,region.p.r*s,0,7)}
+      ctx.stroke()}
+    // pontos caindo: nascem no topo e pousam no alvo
+    for(const f of falling){ctx.fillStyle=f.hit?'#2f5cff':'#e05252';ctx.beginPath();ctx.arc(f.px,f.cy,2.6,0,7);ctx.fill();
+      ctx.strokeStyle=f.hit?'rgba(47,92,255,.35)':'rgba(224,82,82,.35)';ctx.lineWidth=1.4;ctx.beginPath();ctx.moveTo(f.px,f.cy-16);ctx.lineTo(f.px,f.cy);ctx.stroke()}
   }
-  if(poly.length){ctx.beginPath();poly.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));if(poly.length>2)ctx.closePath();ctx.strokeStyle='#4f7cff';ctx.lineWidth=3;ctx.stroke();poly.forEach(q=>{ctx.beginPath();ctx.arc(q.x,q.y,5,0,7);ctx.fillStyle='#4f7cff';ctx.fill()});}
+  if(poly.length&&shape.value==='poly'){const map=q=>last?toPx(last.box,q.x,q.y):[q.x,q.y];ctx.beginPath();poly.forEach((q,i)=>{const[px,py]=map(q);i?ctx.lineTo(px,py):ctx.moveTo(px,py)});if(poly.length>2)ctx.closePath();ctx.strokeStyle='#4f7cff';ctx.lineWidth=3;ctx.stroke();poly.forEach(q=>{const[px,py]=map(q);ctx.beginPath();ctx.arc(px,py,5,0,7);ctx.fillStyle='#4f7cff';ctx.fill()});}
 }
 function fields(){params.innerHTML=shape.value==='rect'?'<label>Largura</label><input id="w" type="number" value="10" min="0.001"><label>Altura</label><input id="h" type="number" value="6" min="0.001">':shape.value==='circle'?'<label>Raio</label><input id="r" type="number" value="5" min="0.001">':'<p class="hint">Clique no gráfico para adicionar pelo menos 3 vértices.</p>';last=null;draw()}fields();shape.onchange=fields;
 canvas.onclick=e=>{if(shape.value!=='poly')return;const r=canvas.getBoundingClientRect();poly.push({x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height});last=null;draw()};
@@ -93,17 +101,41 @@ function run(){
   else if(shape.value==='circle'){p.r=positive('r');if(!p.r){alert('O raio precisa ser positivo.');return}}
   else{if(poly.length<3){alert('Adicione pelo menos 3 vértices.');return}
     const b=samplingBox('poly',p,poly);if(b.w===0||b.h===0){alert('Polígono degenerado: vértices alinhados.');return}}
-  last=estimate(shape.value,p,poly,N);
-  const err=last.exact>0?(Math.abs(last.area-last.exact)/last.exact*100).toFixed(3)+'%':'—';
-  document.getElementById('area').textContent=last.area.toFixed(6);
-  document.getElementById('inside').textContent=last.inside.toLocaleString('pt-BR')+' / '+N.toLocaleString('pt-BR');
-  document.getElementById('error').textContent=err;
-  document.getElementById('exact').textContent=last.exact.toFixed(6);
-  document.getElementById('sigma').textContent='± '+last.sigma.toFixed(6);
-  const piBox=document.getElementById('piBox');
-  if(shape.value==='circle'){piBox.hidden=false;document.getElementById('pi').textContent=(last.area/(p.r*p.r)).toFixed(6)}
-  else piBox.hidden=true;
-  draw();
+  // Monte Carlo animado: sorteia em lotes, os pontos caem na tela e a
+  // estimativa (dentro/total × área da caixa) atualiza ao vivo a cada lote.
+  if(animId)cancelAnimationFrame(animId);
+  const box=samplingBox(shape.value,p,poly),boxArea=box.w*box.h,exact=exactArea(shape.value,p,poly);
+  region={shape:shape.value,p};
+  last={box,pts:[],inside:0,N,area:0,sigma:0,exact};falling=[];
+  let counted=0,inside=0;
+  const perFrame=Math.max(50,Math.ceil(N/180)); // ~3s de chuva a 60fps
+  function showStats(){
+    const frac=counted?inside/counted:0,area=frac*boxArea;
+    last.area=area;last.inside=inside;
+    last.sigma=counted?boxArea*Math.sqrt(frac*(1-frac)/counted):0;
+    document.getElementById('area').textContent=area.toFixed(6);
+    document.getElementById('inside').textContent=inside.toLocaleString('pt-BR')+' / '+counted.toLocaleString('pt-BR')+(counted<N?' …':'');
+    document.getElementById('error').textContent=exact>0&&counted?(Math.abs(area-exact)/exact*100).toFixed(3)+'%':'—';
+    document.getElementById('exact').textContent=exact.toFixed(6);
+    document.getElementById('sigma').textContent='± '+last.sigma.toFixed(6);
+    const piBox=document.getElementById('piBox');
+    if(shape.value==='circle'){piBox.hidden=false;document.getElementById('pi').textContent=(area/(p.r*p.r)).toFixed(6)}
+    else piBox.hidden=true;
+  }
+  function frame(){
+    const batch=Math.min(perFrame,N-counted);
+    for(let i=0;i<batch;i++){
+      const x=box.x+Math.random()*box.w,y=box.y+Math.random()*box.h,hit=hitTest(shape.value,p,poly,x,y);
+      counted++;if(hit)inside++;
+      if(last.pts.length<12000)last.pts.push({x,y,hit});
+      if(i<70){const[px,py]=toPx(box,x,y);falling.push({px,py,cy:-10-Math.random()*60,hit,speed:9+Math.random()*10})}
+    }
+    falling=falling.filter(f=>{f.cy+=f.speed;return f.cy<f.py});
+    showStats();draw();
+    if(counted<N||falling.length)animId=requestAnimationFrame(frame);
+    else{animId=null;draw()}
+  }
+  frame();
 }
 document.getElementById('run').onclick=run;draw();
 </script></body></html>
